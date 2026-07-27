@@ -12,6 +12,8 @@ parser.add_argument('--n_GPUs', type=int, default=1,
                     help='number of GPUs')
 parser.add_argument('--seed', type=int, default=0,
                     help='random seed')
+parser.add_argument('--seed_start', type=int, default=1,
+                    help='first seed used in repeat loop')
 parser.add_argument('--device', default=0, type=int,
                     help='0|1 for different gpu')
 parser.add_argument('--dataset', type=str, default='cifar10',
@@ -22,7 +24,7 @@ parser.add_argument('--epochs', type=int, default=200,
                     help='number of epochs to train')
 parser.add_argument('--batch_size', type=int, default=128,
                     help='input batch size for training')
-parser.add_argument('--repeat', type=int, default=5,
+parser.add_argument('--repeat', type=int, default=1,
                     help='experiment repeating time for each flip')
 parser.add_argument('--relax', type=int, default=2,
                     help='X: relax epsilon every x epochs. -1 for no relax')
@@ -45,7 +47,10 @@ parser.add_argument('--ablation_fix', type=float, default=0)
 parser.add_argument('--save_file', type=str, default='results')
 parser.add_argument('--pretrain_lr', type=float, default=0.01)
 parser.add_argument('--pretrain_wd', type=float, default=0.001)
-
+parser.add_argument('--track_filter_metrics', type=str, default='False')
+parser.add_argument('--metrics_interval', type=int, default=1)
+parser.add_argument('--metrics_file', type=str, default='')
+parser.add_argument('--gmm_metrics', type=str, default='True')
 
 args = parser.parse_args()
 
@@ -77,6 +82,9 @@ elif args.dataset == 'news':
 elif args.dataset == 'cifar100':
     args.model = 'resnet50'
     args.data_path = "./database/cifar100"
+elif args.dataset == 'pathmnist':
+    args.model = 'resnet18'
+    args.data_path = "./database/pathmnist"
 
 
 import json

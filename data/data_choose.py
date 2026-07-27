@@ -16,5 +16,8 @@ def get_data(flip_percentage):
     elif args.dataset == 'cifar100':
         from data.cifar100_data import get_cifar100_data
         return get_cifar100_data(flip_percentage)
+    elif args.dataset == 'pathmnist':
+        from data.pathmnist_data import get_pathmnist_data
+        return get_pathmnist_data(flip_percentage)
     else:
         raise NotImplementedError

@@ -16,6 +16,8 @@ def network_choose():
         return lenet.Lenet().to(args.device)
     elif args.model == 'resnet18':
         from .Resnet import ResNet18
+        if args.dataset == 'pathmnist':
+            return ResNet18(num_classes=9).to(args.device)
         return ResNet18(num_classes=10).to(args.device)
     elif args.model == 'dresnet18':
         return DResNet18(num_classes=10).to(args.device)

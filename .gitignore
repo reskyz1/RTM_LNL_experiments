@@ -1,9 +1,30 @@
-# don't upload cache file
+# Python
 __pycache__/
-.vscode/
-/log/
-/database/
-generate_bash.ipynb
-.ipynb
-*.sh
-/results/
+*.pyc
+.ipynb_checkpoints/
+
+# Environments
+.env
+.venv/
+venv/
+conda-meta/
+
+# Data / downloaded datasets
+database/
+data/raw/
+*.npz
+*.npy
+
+# Outputs
+results/
+logs/
+plots/
+model/
+models/
+*.pth
+*.pth.tar
+*.pt
+*.ckpt
+
+# System
+.DS_Store

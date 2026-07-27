@@ -11,23 +11,43 @@ from option import args
 norm_std = 0.1 
 
 def v6_get_noisy_label(n, dataset, labels):
-    if args.dataset == 'cifar100':
-        label_num = 100
-    elif args.dataset == 'news':
-        label_num = 20
+    """
+    Gera ruído instance-dependent / ILN.
+
+    Versão ajustada para também funcionar com PathMNIST:
+    - infere automaticamente o número de classes a partir dos labels;
+    - infere automaticamente o feature_size a partir de dataset.data;
+    - mantém compatibilidade com CIFAR, MNIST, SVHN e News.
+    """
+
+    # Converte labels para numpy, preservando os labels originais
+    if isinstance(labels, torch.Tensor):
+        labels_np = labels.detach().cpu().numpy().reshape(-1).astype(int)
     else:
-        label_num = 10
+        labels_np = np.asarray(labels).reshape(-1).astype(int)
+
+    # Número de classes inferido automaticamente.
+    # PathMNIST tem labels de 0 a 8, então label_num = 9.
+    label_num = int(labels_np.max()) + 1
+
     os.makedirs(f'{args.data_path}', exist_ok=True)
     file_path = f"{args.data_path}/v6_{args.dataset}_labels_{n}_{args.seed}.npy"
     print(file_path)
+
     if os.path.exists(file_path):
         new_label = np.load(file_path)
+
     else:
-        from numpy.random import randn as rn
         from math import inf
-        from torch import nn
+
         P = []
-        if args.dataset == 'mnist':
+
+        # Inferência automática do tamanho da feature.
+        # Para PathMNIST, dataset.data deve ter shape [N, 28, 28, 3],
+        # então feature_size = 28 * 28 * 3 = 2352.
+        if hasattr(dataset, "data"):
+            feature_size = int(np.prod(dataset.data.shape[1:]))
+        elif args.dataset == 'mnist':
             feature_size = 28 * 28
         elif args.dataset.startswith('cifar'):
             feature_size = 3 * 32 * 32
@@ -35,59 +55,72 @@ def v6_get_noisy_label(n, dataset, labels):
             feature_size = 3 * 32 * 32
         elif args.dataset.startswith('news'):
             feature_size = 300
+        else:
+            raise ValueError(
+                f"Não foi possível inferir feature_size para dataset={args.dataset}. "
+                f"Adicione dataset.data ou defina manualmente."
+            )
 
-        flip_distribution = stats.truncnorm((0 - n) / norm_std, (1 - n) / norm_std, loc=n,
-                                            scale=norm_std)
-        flip_rate = flip_distribution.rvs(dataset.data.shape[0])
+        print(f"[ILN] dataset={args.dataset}, label_num={label_num}, feature_size={feature_size}")
 
-        if not isinstance(labels, torch.FloatTensor):
-            try:
-                labels = torch.FloatTensor(labels)
-            except TypeError:
-                labels = labels.float()
-                
-        labels = labels.to(args.device)
+        flip_distribution = stats.truncnorm(
+            (0 - n) / norm_std,
+            (1 - n) / norm_std,
+            loc=n,
+            scale=norm_std
+        )
+
+        flip_rate = flip_distribution.rvs(len(labels_np))
+
+        labels_tensor = torch.LongTensor(labels_np).to(args.device)
 
         W = np.random.randn(label_num, feature_size, label_num)
         W = torch.FloatTensor(W).to(args.device)
+
         for i, (x, y, idx) in enumerate(dataset):
-            # 1*m *  m*10 = 1*10
             x = x.to(args.device)
-            # print(x.type(), end='\n\n\n')
+
+            y = int(y)
+
             A = x.view(1, -1).mm(W[y]).squeeze(0)
             A[y] = -inf
             A = flip_rate[i] * torch.softmax(A, dim=0)
             A[y] += 1 - flip_rate[i]
+
             P.append(A)
+
         P = torch.stack(P, 0).cpu().numpy()
-        l = [i for i in range(label_num)]
-        new_label = [np.random.choice(l, p=P[i]) for i in range(len(dataset))]
 
-        np.save(file_path, np.array(new_label))
-        print(f'noise rate = {(new_label != np.array(labels.cpu())).mean()}')
+        classes = list(range(label_num))
+        new_label = [np.random.choice(classes, p=P[i]) for i in range(len(dataset))]
+        new_label = np.array(new_label).astype(int)
 
-        record = [[0 for _ in range(label_num)] for i in range(label_num)]
+        np.save(file_path, new_label)
 
-        for a, b in zip(labels, new_label):
+        print(f'noise rate = {(new_label != labels_np).mean()}')
+
+        record = [[0 for _ in range(label_num)] for _ in range(label_num)]
+
+        for a, b in zip(labels_np, new_label):
             a, b = int(a), int(b)
             record[a][b] += 1
-        #
+
         print('****************************************')
         print('following is flip percentage:')
 
         for i in range(label_num):
             sum_i = sum(record[i])
             for j in range(label_num):
-                if i != j:
-                    print(f"{record[i][j] / sum_i: .2f}", end='\t')
+                if sum_i == 0:
+                    print(f"{0.0: .2f}", end='\t')
                 else:
                     print(f"{record[i][j] / sum_i: .2f}", end='\t')
             print()
 
-        pidx = np.random.choice(range(P.shape[0]), 1000)
+        pidx = np.random.choice(range(P.shape[0]), min(1000, P.shape[0]), replace=False)
         cnt = 0
-        for i in range(1000):
-            if labels[pidx[i]] == 0:
+        for i in range(len(pidx)):
+            if labels_np[pidx[i]] == 0:
                 a = P[pidx[i], :]
                 for j in range(label_num):
                     print(f"{a[j]:.2f}", end="\t")
@@ -95,6 +128,7 @@ def v6_get_noisy_label(n, dataset, labels):
                 cnt += 1
             if cnt >= 10:
                 break
+
     return torch.LongTensor(new_label)
 
 

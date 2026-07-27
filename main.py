@@ -25,12 +25,16 @@ from tqdm import tqdm
 from data.data_choose import get_data
 from networkbk.choose_network import network_choose
 from utils import  get_dataset_size
+from metrics_utils import evaluate_filter_metrics, append_metrics_csv
 
 
 flip = args.noise_rate
 print(f'flip={flip}')
 print(f'pid = {os.getpid()}')
 best = []
+v_results = []
+b_results = []
+l_results = []
 os.environ['CUDA_DEVICE_ORDRE'] = 'PCI_BUS_ID' 
 
 
@@ -38,9 +42,11 @@ pprint(vars(args))
 time.sleep(args.sleep)
 
 time1 = time.time()
+os.makedirs('./results', exist_ok=True)
+os.makedirs('./logs', exist_ok=True)
 
 for repeat in range(args.repeat):
-    args.seed = repeat + 1
+    args.seed = args.seed_start + repeat
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     torch.cuda.manual_seed(args.seed)
@@ -82,6 +88,10 @@ for repeat in range(args.repeat):
     best_epoch = 0
     best_val_acc, best_test_acc = 0, 0
     PManager.reset()
+    
+    epoch_history = []
+    best_test_any = 0
+    best_test_any_epoch = 0
 
 
     for epoch in tqdm(range(args.epochs), position=1, file=sys.stdout):
@@ -122,28 +132,101 @@ for repeat in range(args.repeat):
                 _, pred = torch.max(y_hat, 1)
                 testing_correct += torch.sum(pred == y.data).item()
 
-        if best_val_acc < val_correct / val_data_size:
-            best_val_acc = val_correct / val_data_size
+                current_train_acc = train_correct / train_data_size
+        current_val_acc = val_correct / val_data_size
+        current_test_acc = testing_correct / test_data_size
+
+        epoch_history.append({
+            "epoch": epoch,
+            "train_acc": current_train_acc,
+            "val_acc": current_val_acc,
+            "test_acc": current_test_acc,
+        })
+
+        if current_test_acc > best_test_any:
+            best_test_any = current_test_acc
+            best_test_any_epoch = epoch
+
+        if best_val_acc < current_val_acc:
+            best_val_acc = current_val_acc
             old_best_test_acc = best_test_acc
-            best_test_acc = testing_correct / test_data_size
+            best_test_acc = current_test_acc
             best_epoch = epoch
             print(f'best_test_changed = {best_test_acc - old_best_test_acc:.4f}')
 
-        print(f"train_acc = {train_correct / train_data_size:.4f}")
+        if args.track_filter_metrics and (epoch % args.metrics_interval == 0 or epoch == args.epochs - 1):
+            metrics_path = args.metrics_file
+            if not metrics_path:
+                metrics_path = f'./results/filter_metrics_{args.save_file}.csv'
+
+            metric_rows = evaluate_filter_metrics(
+                net=net,
+                train_loader=train_data_loader,
+                is_noise=is_noise,
+                epoch=epoch,
+                seed=args.seed,
+                train_acc=current_train_acc,
+                val_acc=current_val_acc,
+                test_acc=current_test_acc,
+            )
+            append_metrics_csv(metrics_path, metric_rows)
+
+            for row in metric_rows:
+                print(
+                    f"[metrics] {row['filter_name']} | "
+                    f"clean_f1={row['clean_f1']:.4f} | "
+                    f"noise_f1={row['noise_f1']:.4f} | "
+                    f"selected_clean_rate={row['selected_clean_rate']:.4f}",
+                    flush=True
+                )
+
+        print(f"train_acc = {current_train_acc:.4f}")
 
         print(f'current best acc of model1 = {best_test_acc:.4f}')
         print(f"current best val of model1 = {best_val_acc:.4f}")
         print(f'current best epoch of model1 = {best_epoch}')
-        print(f"test_acc = {testing_correct / test_data_size: .4f}, "
-                f"eval_acc = {val_correct / val_data_size : .4f}", flush=True)
+        print(f"test_acc = {current_test_acc: .4f}, "
+                f"eval_acc = {current_val_acc : .4f}", flush=True)
         print(f'{best}')
         
+        last5_test_acc = [row["test_acc"] for row in epoch_history[-5:]]
+    last5_mean = float(np.mean(last5_test_acc))
+
+    V = best_test_acc
+    B = best_test_any
+    L = last5_mean
+
+    print(f"[VBL] seed={args.seed} | V={V:.4f} at epoch {best_epoch} | B={B:.4f} at epoch {best_test_any_epoch} | L={L:.4f}")
+
     best.append(best_test_acc)
+    v_results.append(V)
+    b_results.append(B)
+    l_results.append(L)
+
+    vbl_path = f'./results/vbl_{args.save_file}.csv'
+    write_header = not os.path.exists(vbl_path)
+
+    with open(vbl_path, 'a') as f:
+        if write_header:
+            f.write('dataset,noise_type,noise_rate,loss,seed,V,V_epoch,B,B_epoch,L,epochs,pretrain,lr,wd\n')
+
+        f.write(
+            f'{args.dataset},{args.noise_type},{args.noise_rate},{args.loss},'
+            f'{args.seed},{V:.6f},{best_epoch},{B:.6f},{best_test_any_epoch},'
+            f'{L:.6f},{args.epochs},{args.pretrain},{args.lr},{args.wd}\n'
+        )
 
 
 result = np.array(best)
 meanstd = f'{result.mean()*100:.2f}+-{result.std()*100:.2f}'
 print(meanstd)
+v_arr = np.array(v_results)
+b_arr = np.array(b_results)
+l_arr = np.array(l_results)
+
+print(f"V = {v_arr.mean()*100:.2f}+-{v_arr.std()*100:.2f}")
+print(f"B = {b_arr.mean()*100:.2f}+-{b_arr.std()*100:.2f}")
+print(f"L = {l_arr.mean()*100:.2f}+-{l_arr.std()*100:.2f}")
 
 time2 = time.time()
 print('time=', time2 - time1)

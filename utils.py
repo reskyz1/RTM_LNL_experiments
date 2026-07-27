@@ -13,6 +13,8 @@ def calculate_cauchy_parameter(my_loss, epoch):
 def get_dataset_size():
     if args.dataset == 'cifar10' or args.dataset == 'cifar100'  or args.dataset == 'cifar10n':
         return 45000, 5000, 10000
+    elif args.dataset == 'pathmnist':
+        return 89996, 10004, 7180
     elif args.dataset == 'svhn':
         return 65932, 7325, 26032
     elif args.dataset == 'mnist':
